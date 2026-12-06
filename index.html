@@ -650,7 +650,7 @@ async function onChats(s){
   }));
   for (const id of [...chats.keys()]) if (!vistos.has(id)){
     const ch = chats.get(id);
-    ch.lis.forEach(([q, ev, cb]) => q.off(ev, cb));
+    ch.lis.forEach(([q, ev, cb]) => q.off(ev, cb)); clearTimeout(ch.venceT);
     chats.delete(id);
     if (atual === id) fecharChat();
   }
@@ -675,10 +675,36 @@ function nomeChat(c){
 }
 
 /* ================= vigiar todas as conversas ================= */
+// Quando a última mensagem vence: tira da lista, fecha a notificação dela e apaga do servidor.
+function venceNaLista(c){
+  clearTimeout(c.venceT);
+  const e = c.ultima?.e;
+  if (!e) return;
+  const falta = e - now();
+  if (falta > 2e9) return;
+  c.venceT = setTimeout(() => {
+    renderChats();
+    navigator.serviceWorker?.getRegistration().then(reg => reg?.getNotifications({ tag: "vchat-" + c.id }))
+      .then(ns => (ns || []).forEach(n => n.close())).catch(() => {});
+    apagaVencidas(c);
+  }, Math.max(0, falta) + 500);
+}
+async function apagaVencidas(c){
+  if (!conectado) return;
+  try {
+    const m = db.ref("salas/" + c.id + "/m");
+    const s = await m.orderByChild("e").startAt(1).endAt(now()).once("value");
+    const upd = {}; s.forEach(x => { upd[x.key] = null; });
+    if (Object.keys(upd).length) await m.update(upd);
+  } catch (e){ console.error(e); }
+}
+// De tempos em tempos, apaga do servidor as vencidas de todas as conversas (não só a aberta).
+setInterval(() => chats.forEach(c => apagaVencidas(c)), 10 * 6e4);
 // Pra lista: última mensagem, não lidas, nome do grupo e chamada tocando.
 function vigiar(c){
   const r = db.ref("salas/" + c.id);
   const desde = now() - 5000;
+  setTimeout(() => apagaVencidas(c), 3000);
   const on = (q, ev, cb) => { q.on(ev, cb, e => console.error(e)); c.lis.push([q, ev, cb]); };
   on(r.child("m").limitToLast(1), "child_added", async s => {
     const v = s.val(); if (!v) return;
@@ -691,6 +717,7 @@ function vigiar(c){
     }
     if (atual === c.id && !document.hidden) marcarLido(c);
     renderChats();
+    venceNaLista(c);
   });
   on(r.child("info"), "value", async s => {
     const v = s.val();
@@ -1049,6 +1076,7 @@ const meu = m => !!m && (m.d === conta?.h);
 // (pra qualquer aparelho com o app aberto conseguir apagar do servidor).
 let ttl = 0, temCfg = false, limpezaT = null, vencT = null;
 const TTL_MAX = 90 * 864e5;
+const TTL_PADRAO = 864e5;   // sem ninguém ter escolhido, as mensagens somem em 24 h
 function fmtDur(ms){
   if (ms < 36e5 || ms % 36e5) return Math.round(ms / 6e4) + " min";
   if (ms < 2 * 864e5 || ms % 864e5) return ms / 36e5 + " h";
@@ -1058,9 +1086,9 @@ async function onCfg(s){
   const v = s.val();
   temCfg = !!v;
   const o = v ? await unseal(v.c, "cfg") : null;
-  ttl = o && typeof o.ttl === "number" && o.ttl >= 0 && o.ttl <= TTL_MAX ? o.ttl : 0;
+  ttl = o && typeof o.ttl === "number" && o.ttl >= 0 && o.ttl <= TTL_MAX ? o.ttl : v ? 0 : TTL_PADRAO;
   mostraStatus(); textoTemp();
-  if (temCfg){ limpar(); clearInterval(limpezaT); limpezaT = setInterval(limpar, 5 * 6e4); }
+  if (ttl || temCfg){ limpar(); clearInterval(limpezaT); limpezaT = setInterval(limpar, 5 * 6e4); }
 }
 async function limpar(){
   if (!mRef || !conectado) return;
