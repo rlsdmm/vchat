@@ -1259,7 +1259,8 @@ async function notificar(titulo, corpo, tag){
 function avisarMsg(c){
   const u = c.ultima;
   const titulo = c.tipo === "grupo" ? nomeChat(c) : (u.n || nomeChat(c));
-  const corpo = (c.tipo === "grupo" ? u.n + ": " : "") + (u.x.length > 140 ? u.x.slice(0, 140) + "…" : u.x);
+  // Sem o texto da mensagem: o histórico de notificações do sistema e relógios guardariam uma cópia.
+  const corpo = c.tipo === "grupo" && u.n ? "Nova mensagem de " + u.n : "Nova mensagem";
   if (document.hidden) notificar(titulo, corpo, "vchat-" + c.id);
   else if (atual !== c.id){ tom([880], .12, .05); }
 }
